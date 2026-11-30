@@ -5,6 +5,11 @@ name: Release
 # A tag with a suffix (v0.7.0-rc1) is published as a prerelease. Running this
 # by hand from the Actions tab builds the same binaries and leaves them as a
 # workflow artifact, so the build can be checked without cutting a tag.
+#
+# A tag also pushes jitd's container image (the image job) to Artifact
+# Registry, us-central1-docker.pkg.dev/platform-387701/docker-images/jitd,
+# tagged with the release tag. Deploys pin it by the digest in that job's
+# summary (helm-charts charts/jitd jitdImage.digest).
 on:
   push:
     tags: ["v*"]
@@ -21,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release and upload the binaries to it
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -63,8 +70,8 @@ jobs:
           (cd dist && sha256sum jitd-* > SHA256SUMS)
           ls -l dist
 
-      - name: Upload the build (manual runs)
-        if: github.ref_type != 'tag'
+      # Every run: the image job packages this exact binary.
+      - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ steps.build.outputs.version }}
@@ -79,3 +86,77 @@ jobs:
           flags=(--title "$GITHUB_REF_NAME" --generate-notes)
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
+
+  # The image wraps the release's own jitd-linux-amd64 (see Dockerfile), so it
+  # runs the bytes SHA256SUMS lists. Manual runs build it without pushing, to
+  # check the Dockerfile.
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Workload Identity Federation to Artifact Registry
+    env:
+      IMAGE: us-central1-docker.pkg.dev/platform-387701/docker-images/jitd
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-${{ needs.release.outputs.version }}
+          path: dist/
+
+      # The same keyless path other shopmonkeyus repos use (platform terraform
+      # bootstrap: the terraform-github pool trusts repository_owner
+      # shopmonkeyus, and artifact-registry-writer can write docker-images).
+      # Spelled out rather than vars.PLATFORM_GITHUB_IDENTITY_POOL /
+      # vars.PLATFORM_ARTIFACT_REGISTRY_WRITER: those org variables aren't
+      # shared with public repos like this fork. Neither value is a secret.
+      - name: Authenticate to Google Cloud
+        id: gcp
+        if: github.ref_type == 'tag'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/369864611027/locations/global/workloadIdentityPools/terraform-github/providers/github
+          service_account: artifact-registry-writer@platform-387701.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        if: github.ref_type == 'tag'
+        uses: docker/login-action@v4
+        with:
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      # BuildKit, which reports the pushed digest for the summary.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.ref_type == 'tag' }}
+          tags: ${{ env.IMAGE }}:${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+
+      - name: Summary
+        if: github.ref_type == 'tag'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### jitd image"
+            echo
+            echo "\`${IMAGE}:${GITHUB_REF_NAME}@${DIGEST}\`"
+            echo
+            echo "gitops envs/<env>/<region>/jitd/values.yaml:"
+            echo
+            echo '```yaml'
+            echo "jitdImage:"
+            echo "  repository: ${IMAGE}"
+            echo "  tag: ${GITHUB_REF_NAME}"
+            echo "  digest: ${DIGEST}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
