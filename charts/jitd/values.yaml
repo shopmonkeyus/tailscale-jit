@@ -16,8 +16,8 @@ release:
   # entries below match the chart's appVersion; change them together with
   # release.version.
   sha256:
-    amd64: 506462b2fe06446a43d7427e491945b0a914b67fe439c229b62f345520f20be6
-    arm64: 8acdec7af679516391b13cfa178d3535ff2fb38afb9fd5c628ea2305dbcb90ed
+    amd64: 527ebca8cd0f1955284935eb3776f099e764a3d394649ef9578992e389691ced
+    arm64: e96f3016faac312da0c4bb144dc26968844be79898c41f41404d9365b5def667
   # Full download URL, for a mirror. Overrides repository, version and arch.
   url: ""
 
@@ -47,8 +47,9 @@ verbose: false
 # More jitd flags, e.g. ["-ts-api=https://api.tailscale.com"].
 extraArgs: []
 
-# Credentials, read from the environment (jitd also reads an env file on the
-# data volume, which its Setup page can write).
+# Credentials, read from the environment. Any left out here can be pasted
+# on jitd's Integrations page, which keeps them in its database on the data
+# volume. An env file at /data/env, if you create one, overrides both.
 #
 # Keys jitd uses:
 #   TS_OAUTH_CLIENT_ID, TS_OAUTH_CLIENT_SECRET (or TS_API_KEY): Tailscale API
@@ -56,6 +57,7 @@ extraArgs: []
 #     logs a login URL)
 #   SLACK_BOT_TOKEN, SLACK_APP_TOKEN: Slack (optional)
 #   OKTA_API_TOKEN, or OKTA_CLIENT_ID and OKTA_PRIVATE_KEY: Okta (optional)
+#   GOOGLE_SERVICE_ACCOUNT_JSON: Google groups (optional), the JSON key file
 credentials:
   # Name of an existing Secret holding the keys above. Recommended: create it
   # with your secrets tooling (External Secrets, Sealed Secrets, ...).
@@ -63,6 +65,22 @@ credentials:
   # Or let the chart create a Secret from these values. Avoid in production:
   # the values end up in your Helm release and wherever you keep values files.
   values: {}
+
+# Tailscale API access with a federated identity (workload identity
+# federation) instead of an OAuth client secret: nothing to store. Create one
+# under Settings -> Trust credentials -> OpenID Connect -> Custom issuer, with
+# this cluster's OIDC issuer URL, subject
+# system:serviceaccount:<namespace>:<service account> and the same scopes as
+# the OAuth client (Devices -> Posture attributes: Write, Devices -> Core:
+# Read, Policy file: Read), plus Auth Keys: Write with tag:jit to also join
+# the tailnet without TS_AUTHKEY. jitd then exchanges its service account
+# token, issued for `audience`, for Tailscale API tokens. Leave the credentials
+# Secret without TS_OAUTH_CLIENT_SECRET / TS_API_KEY, which would win.
+federatedIdentity:
+  # The federated identity's client ID. Empty: not used.
+  clientId: ""
+  # The audience Tailscale expects: api.tailscale.com/<client ID>.
+  audience: ""
 
 # Plain (non-secret) environment variables, e.g.
 #   OKTA_ORG_URL: https://example.okta.com

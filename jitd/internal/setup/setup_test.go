@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,47 @@ func TestEnvironmentFillsIn(t *testing.T) {
 	res := c.Run(context.Background())
 	if !res.OK || strings.Join(res.Credentials.FromEnv, ",") != "TS_OAUTH_CLIENT_SECRET" {
 		t.Errorf("got ok=%v creds=%+v", res.OK, res.Credentials)
+	}
+}
+
+// A federated identity (client ID plus an ID token, here from the
+// environment as on Kubernetes) is a complete credential.
+func TestFederatedIdentityFromEnvironment(t *testing.T) {
+	c, _ := newChecker(t, &fakeTS{}, "")
+	t.Setenv("TS_OAUTH_CLIENT_ID", "fid")
+	t.Setenv("TS_ID_TOKEN", "file:/var/run/secrets/tailscale/token")
+	res := c.Run(context.Background())
+	if !res.OK || res.Credentials.Kind != "federated" || strings.Join(res.Credentials.FromEnv, ",") != "TS_OAUTH_CLIENT_ID,TS_ID_TOKEN" {
+		t.Errorf("got ok=%v creds=%+v", res.OK, res.Credentials)
+	}
+	if got := byName(res, "Credentials"); !got.OK || !strings.HasPrefix(got.Detail, "federated identity:") {
+		t.Errorf("credentials check = %+v", got)
+	}
+}
+
+// Tailscale refusing the identity token (wrong client ID, subject or
+// audience) is a credential that does not work, as a refused OAuth client
+// is: it is not reported as an API jitd could not reach, it is not served
+// with, and the advice is about the federated identity.
+func TestFederatedIdentityRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"invalid client or token"}`, http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c, target := newChecker(t, &fakeTS{}, "")
+	c.NewClient, c.APIBase = nil, srv.URL
+	t.Setenv("TS_OAUTH_CLIENT_ID", "fid")
+	t.Setenv("TS_ID_TOKEN", "jwt")
+	res := c.Run(context.Background())
+	if res.OK || res.Transient {
+		t.Errorf("ok=%v transient=%v, want a failure that is not transient", res.OK, res.Transient)
+	}
+	got := byName(res, "Policy file read")
+	if !strings.Contains(got.Detail, "invalid client or token") || !strings.Contains(got.Fix, "identity token") || strings.Contains(got.Fix, "OAuth client ID or secret") {
+		t.Errorf("check = %+v", got)
+	}
+	if _, err := target.GetPolicy(context.Background()); !errors.Is(err, tsapi.ErrUnconfigured) {
+		t.Errorf("a refused federated identity is still served with: %v", err)
 	}
 }
 
