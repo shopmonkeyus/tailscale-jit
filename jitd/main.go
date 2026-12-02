@@ -61,6 +61,11 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if name := strings.TrimPrefix(*service, "svc:"); *service != "" && strings.EqualFold(*hostname, name) {
+		// The Service's MagicDNS name is the same as a node's, so a node called that would clash with it.
+		fmt.Fprintf(os.Stderr, "jitd: -hostname=%s is the name of -service=%s; give the node another hostname\n", *hostname, *service)
+		os.Exit(2)
+	}
 
 	level := slog.LevelInfo
 	if *verbose {
@@ -409,6 +414,20 @@ func main() {
 		}
 	}()
 
+	// With a Service, links use its name: that is the address people are granted.
+	// shortcut: plain HTTP on :80 only (matches the non-https listener); add TLS if -https is ever used with a Service.
+	var svcLn net.Listener
+	svcFQDN := ""
+	if *service != "" {
+		sl, err := srv.ListenService(*service, tsnet.ServiceModeTCP{Port: 80})
+		if err != nil {
+			log.Error("listen service", "service", *service, "err", err)
+			os.Exit(1)
+		}
+		svcLn, svcFQDN = sl, strings.TrimSuffix(sl.FQDN, ".")
+		log.Info("serving as Tailscale Service", "service", *service, "fqdn", svcFQDN)
+	}
+
 	scheme := "http"
 	if *https {
 		scheme = "https"
@@ -421,8 +440,8 @@ func main() {
 		Okta:     oktaSetup,
 		Google:   googleSetup,
 		JITTag:   *jitTag,
-		BaseURL:  scheme + "://" + cmp.Or(dns, *hostname),
-		Hosts:    append(append([]string{*hostname, dns, strings.Split(dns, ".")[0]}, ips...), hostList(*extraHosts, *service)...),
+		BaseURL:  scheme + "://" + cmp.Or(svcFQDN, dns, *hostname),
+		Hosts:    append(append([]string{*hostname, dns, strings.Split(dns, ".")[0]}, ips...), hostList(*extraHosts, *service, svcFQDN)...),
 		Log:      log,
 	}
 	// Slack, if set up (on the Slack page or in the env file): jitd dials
@@ -454,16 +473,8 @@ func main() {
 		os.Exit(1)
 	}
 	hs := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	if *service != "" {
-		// shortcut: plain HTTP on :80 only (matches the non-https listener); add TLS if -https is ever used with a Service.
-		sl, err := srv.ListenService(*service, tsnet.ServiceModeTCP{Port: 80})
-		if err != nil {
-			log.Error("listen service", "service", *service, "err", err)
-			os.Exit(1)
-		}
-		log.Info("serving as Tailscale Service", "service", *service, "fqdn", sl.FQDN)
-		h.Hosts = append(h.Hosts, strings.TrimSuffix(sl.FQDN, ".")) // clients (jitd-sync) use the Service's MagicDNS name
-		go hs.Serve(sl)
+	if svcLn != nil {
+		go hs.Serve(svcLn)
 	}
 
 	go func() {
@@ -503,8 +514,8 @@ func defaultEnvFile() string {
 	return filepath.Join(dir, "jitd", "env")
 }
 
-// hostList is the -hosts names plus the Service's short name (svc:jit -> jit).
-func hostList(extra, service string) []string {
+// hostList is the -hosts names plus the Service's short name (svc:jit -> jit) and FQDN.
+func hostList(extra, service, svcFQDN string) []string {
 	var out []string
 	for _, h := range strings.Split(extra, ",") {
 		if h = strings.TrimSpace(h); h != "" {
@@ -513,6 +524,9 @@ func hostList(extra, service string) []string {
 	}
 	if name := strings.TrimPrefix(service, "svc:"); service != "" {
 		out = append(out, name)
+	}
+	if svcFQDN != "" {
+		out = append(out, svcFQDN)
 	}
 	return out
 }
