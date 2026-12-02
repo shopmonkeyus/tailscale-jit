@@ -52,6 +52,8 @@ func main() {
 	policySnippet := flag.Bool("policy-snippet", false, "print the policy-file snippet for the current approval flows and exit")
 	admins := flag.String("admins", "", "comma-separated principals who may manage approval flows and see every request (logins, group:, okta:, tag:); nobody if empty")
 	https := flag.Bool("https", false, "serve HTTPS on :443 with a Tailscale certificate (needs HTTPS enabled for the tailnet); :80 then redirects")
+	service := flag.String("service", "", "also serve :80 as this Tailscale Service (for example svc:jit), so any running jitd node tagged -tag can host it behind one stable address. The Service and its host approval are set up in the policy; the node's own :80 keeps working")
+	extraHosts := flag.String("hosts", "", "comma-separated extra names jitd answers to (Host header), for example a DNS name that points at the Service")
 	verbose := flag.Bool("verbose", false, "log tsnet backend and every HTTP request")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: jitd [flags]\n\njitd grants just-in-time access on a tailnet. "+
@@ -420,7 +422,7 @@ func main() {
 		Google:   googleSetup,
 		JITTag:   *jitTag,
 		BaseURL:  scheme + "://" + cmp.Or(dns, *hostname),
-		Hosts:    append([]string{*hostname, dns, strings.Split(dns, ".")[0]}, ips...),
+		Hosts:    append(append([]string{*hostname, dns, strings.Split(dns, ".")[0]}, ips...), hostList(*extraHosts, *service)...),
 		Log:      log,
 	}
 	// Slack, if set up (on the Slack page or in the env file): jitd dials
@@ -452,6 +454,16 @@ func main() {
 		os.Exit(1)
 	}
 	hs := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	if *service != "" {
+		// shortcut: plain HTTP on :80 only (matches the non-https listener); add TLS if -https is ever used with a Service.
+		sl, err := srv.ListenService(*service, tsnet.ServiceModeTCP{Port: 80})
+		if err != nil {
+			log.Error("listen service", "service", *service, "err", err)
+			os.Exit(1)
+		}
+		log.Info("serving as Tailscale Service", "service", *service, "fqdn", sl.FQDN)
+		go hs.Serve(sl)
+	}
 
 	go func() {
 		svc.ExpireDue()
@@ -488,4 +500,18 @@ func defaultEnvFile() string {
 		return "jitd.env"
 	}
 	return filepath.Join(dir, "jitd", "env")
+}
+
+// hostList is the -hosts names plus the Service's short name (svc:jit -> jit).
+func hostList(extra, service string) []string {
+	var out []string
+	for _, h := range strings.Split(extra, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			out = append(out, h)
+		}
+	}
+	if name := strings.TrimPrefix(service, "svc:"); service != "" {
+		out = append(out, name)
+	}
+	return out
 }
