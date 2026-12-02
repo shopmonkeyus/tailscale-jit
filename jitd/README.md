@@ -1021,11 +1021,13 @@ gone. Access ended early is a `revoked` line. Keep the latest line for each
 request id.
 
 ```json
-{"msg":"jit request","event":{"type":"approved","actor":"bob@example.com","at":"2026-12-02T16:00:00Z"},"request":{}}
+{"severity":"INFO","msg":"jit request","event":{"type":"approved","actor":"bob@example.com","at":"2026-12-02T16:00:00Z"},"request":{}}
 ```
 
 jitd does not write a bucket. A Cloud Logging sink with the filter
-`jsonPayload.msg="jit request"` copies these lines into a bucket. On GKE,
+`jsonPayload.msg="jit request"` copies these lines into a bucket. The
+`severity` field is `INFO`, so Cloud Logging does not record the line as an
+error just because it was written to stderr. On GKE,
 container stderr is already collected. A GCE VM needs the Ops Agent. The
 Mac and EC2 installs need something to forward stderr or journald; until
 then the lines stay on the host.
