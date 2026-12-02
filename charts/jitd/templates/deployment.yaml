@@ -106,6 +106,9 @@ spec:
             {{- if .Values.verbose }}
             - -verbose
             {{- end }}
+            {{- if .Values.auditLog }}
+            - -audit-log
+            {{- end }}
             {{- range .Values.extraArgs }}
             - {{ . | quote }}
             {{- end }}
