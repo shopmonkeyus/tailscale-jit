@@ -1009,9 +1009,10 @@ Two things to know:
 
 ### Request history in the logs
 
-Every saved change to a request is one JSON line on stderr, alongside the
-text logs. A restart does not print the history again. The line is the
-request as it is after that change: who asked (`requester.login`), who
+Start jitd with `-audit-log` and every saved change to a request is one
+JSON line on stderr, alongside the text logs. Without that flag, jitd does
+not write these lines. A restart does not print the history again. The line
+is the request as it is after that change: who asked (`requester.login`), who
 approved (`approvals`), what (`workflow_name`, `resources`, `attribute`),
 when (`created_at`, `approved_at`, and `timeline`), and the end. When the
 access window passes, a separate line has `event.type` `expired`. A later
@@ -1029,15 +1030,8 @@ container stderr is already collected. A GCE VM needs the Ops Agent. The
 Mac and EC2 installs need something to forward stderr or journald; until
 then the lines stay on the host.
 
-History already in the database is not replayed on startup. Print it once,
-as the user jitd runs as:
-
-```sh
-sudo -u jitd /usr/local/bin/jitd -data /var/lib/jitd/jit.db -log-history
-```
-
-Those lines go to stdout and use `event.type` `snapshot`. Running it again
-sends a second copy of each current request.
+On the systemd service, add `-audit-log` to `ExecStart` and restart. In the
+Helm chart, set `auditLog: true`.
 
 ### Upgrading to a new release
 
@@ -1264,6 +1258,7 @@ expired attribute about a minute after the expiry time (we measured about
 | `-policy-snippet` | | print the policy snippet for the current flows and exit |
 | `-ts-api` | `https://api.tailscale.com` | Tailscale API base URL, for testing |
 | `-verbose` | off | log the tsnet backend and every HTTP request |
+| `-audit-log` | off | while running, write one JSON line to stderr for each access-request change |
 
 Environment variables fill in whatever the env file doesn't set, which is
 handy in a container. `TS_AUTHKEY` is only needed on the first start. An API

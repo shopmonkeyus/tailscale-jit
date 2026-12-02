@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"slices"
 )
 
 // auditLine is one access-request record, as a single JSON line. request is
@@ -19,10 +18,6 @@ type auditLine struct {
 // AuditMessage is the msg field on every audit line, so a log sink can
 // select these lines and leave jitd's other logs alone.
 const AuditMessage = "jit request"
-
-// SnapshotEvent is the event type on a -log-history line: the request as it
-// is stored now, not a change that just happened.
-const SnapshotEvent = "snapshot"
 
 // WriteAuditLine writes one JSON object and a newline.
 func WriteAuditLine(w io.Writer, r *AccessRequest, ev Event) error {
@@ -53,24 +48,4 @@ func (l RequestLog) RequestChanged(r *AccessRequest, ev Event) {
 		w = os.Stderr
 	}
 	_ = WriteAuditLine(w, r, ev)
-}
-
-// LogHistory writes one snapshot line per stored request, sorted by id.
-func LogHistory(store *Store, w io.Writer) error {
-	var err error
-	store.View(func(d *Data) {
-		ids := make([]string, 0, len(d.Requests))
-		for id := range d.Requests {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			r := d.Requests[id]
-			if e := WriteAuditLine(w, r, Event{Type: SnapshotEvent, At: r.UpdatedAt}); e != nil {
-				err = e
-				return
-			}
-		}
-	})
-	return err
 }
