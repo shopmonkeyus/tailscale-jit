@@ -1,0 +1,76 @@
+package jit
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"slices"
+)
+
+// auditLine is one access-request record, as a single JSON line. request is
+// the stored AccessRequest: who asked, who approved, what was granted, and
+// the timeline. It holds no Tailscale, Slack, Okta, or Google credential.
+type auditLine struct {
+	Msg     string         `json:"msg"`
+	Event   Event          `json:"event"`
+	Request *AccessRequest `json:"request"`
+}
+
+// AuditMessage is the msg field on every audit line, so a log sink can
+// select these lines and leave jitd's other logs alone.
+const AuditMessage = "jit request"
+
+// SnapshotEvent is the event type on a -log-history line: the request as it
+// is stored now, not a change that just happened.
+const SnapshotEvent = "snapshot"
+
+// WriteAuditLine writes one JSON object and a newline.
+func WriteAuditLine(w io.Writer, r *AccessRequest, ev Event) error {
+	if r == nil {
+		return nil
+	}
+	b, err := json.Marshal(auditLine{Msg: AuditMessage, Event: ev, Request: r})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+// RequestLog is a Notifier that writes each saved change as one JSON line.
+// A nil writer uses stderr, where jitd's other logs go. It returns at once
+// and does not call back into the Service.
+type RequestLog struct {
+	W io.Writer
+}
+
+// RequestChanged writes the change. A write error is ignored: the access
+// decision has already been saved, and this runs while the service lock is
+// held.
+func (l RequestLog) RequestChanged(r *AccessRequest, ev Event) {
+	w := l.W
+	if w == nil {
+		w = os.Stderr
+	}
+	_ = WriteAuditLine(w, r, ev)
+}
+
+// LogHistory writes one snapshot line per stored request, sorted by id.
+func LogHistory(store *Store, w io.Writer) error {
+	var err error
+	store.View(func(d *Data) {
+		ids := make([]string, 0, len(d.Requests))
+		for id := range d.Requests {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			r := d.Requests[id]
+			if e := WriteAuditLine(w, r, Event{Type: SnapshotEvent, At: r.UpdatedAt}); e != nil {
+				err = e
+				return
+			}
+		}
+	})
+	return err
+}
