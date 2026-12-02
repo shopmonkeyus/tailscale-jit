@@ -10,21 +10,27 @@ import (
 // the stored AccessRequest: who asked, who approved, what was granted, and
 // the timeline. It holds no Tailscale, Slack, Okta, or Google credential.
 type auditLine struct {
-	Msg     string         `json:"msg"`
-	Event   Event          `json:"event"`
-	Request *AccessRequest `json:"request"`
+	// Severity is what Cloud Logging reads when the line arrives on stderr.
+	// Without it, that stream is recorded as an error.
+	Severity string         `json:"severity"`
+	Msg      string         `json:"msg"`
+	Event    Event          `json:"event"`
+	Request  *AccessRequest `json:"request"`
 }
 
 // AuditMessage is the msg field on every audit line, so a log sink can
 // select these lines and leave jitd's other logs alone.
 const AuditMessage = "jit request"
 
+// AuditSeverity is the Cloud Logging severity of a request-change line.
+const AuditSeverity = "INFO"
+
 // WriteAuditLine writes one JSON object and a newline.
 func WriteAuditLine(w io.Writer, r *AccessRequest, ev Event) error {
 	if r == nil {
 		return nil
 	}
-	b, err := json.Marshal(auditLine{Msg: AuditMessage, Event: ev, Request: r})
+	b, err := json.Marshal(auditLine{Severity: AuditSeverity, Msg: AuditMessage, Event: ev, Request: r})
 	if err != nil {
 		return err
 	}

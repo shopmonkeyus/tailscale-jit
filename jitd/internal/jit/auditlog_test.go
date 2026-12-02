@@ -23,14 +23,15 @@ func TestWriteAuditLine(t *testing.T) {
 		t.Fatalf("want one line, got %q", buf.String())
 	}
 	var got struct {
-		Msg     string        `json:"msg"`
-		Event   Event         `json:"event"`
-		Request AccessRequest `json:"request"`
+		Severity string        `json:"severity"`
+		Msg      string        `json:"msg"`
+		Event    Event         `json:"event"`
+		Request  AccessRequest `json:"request"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Msg != AuditMessage || got.Event.Type != "approved" || got.Request.ID != "req_1" {
+	if got.Severity != AuditSeverity || got.Msg != AuditMessage || got.Event.Type != "approved" || got.Request.ID != "req_1" {
 		t.Fatalf("line = %+v", got)
 	}
 	if got.Request.Requester.Login != "alice@example.com" || got.Request.WorkflowName != "DB" {
