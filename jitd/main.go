@@ -462,6 +462,7 @@ func main() {
 			os.Exit(1)
 		}
 		log.Info("serving as Tailscale Service", "service", *service, "fqdn", sl.FQDN)
+		h.Hosts = append(h.Hosts, strings.TrimSuffix(sl.FQDN, ".")) // clients (jitd-sync) use the Service's MagicDNS name
 		go hs.Serve(sl)
 	}
 
