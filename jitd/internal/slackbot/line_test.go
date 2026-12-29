@@ -29,7 +29,7 @@ func TestParseRequestLine(t *testing.T) {
 		{"for support for 1h because x", "Logs for support", time.Hour, "x", true},
 		{"logs for support because x", "Logs for support", 0, "x", false},
 		{"acme-prod for 1h because x", "", time.Hour, "x", false}, // ambiguous
-		{"orders for 1h because x", "", time.Hour, "x", false},     // ambiguous
+		{"orders for 1h because x", "", time.Hour, "x", false},    // ambiguous
 		{"mysql for 1h because x", "", time.Hour, "x", false},
 		{"cache for banana because x", "Cache (acme-prod)", 0, "x", false},
 		{"cache for 1h 30m because x", "Cache (acme-prod)", 0, "x", false},
